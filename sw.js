@@ -3,7 +3,7 @@
    habilitar a instalação (atalho) no Android/Chrome.
    Ao publicar uma versão nova do livro, incremente CACHE abaixo
    (ex.: canticos-pib-v2) para os aparelhos pegarem a atualização. */
-var CACHE = "canticos-pib-v1";
+var CACHE = "canticos-pib-v2";
 var ASSETS = [
   "./",
   "./index.html",
