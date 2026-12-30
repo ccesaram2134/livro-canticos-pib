@@ -253,6 +253,27 @@ window.addEventListener("beforeinstallprompt", function(e){
   .switch[aria-checked="true"]{background:var(--chord);border-color:var(--chord)}
   .switch[aria-checked="true"]::after{left:27px;background:#fff;border-color:#fff}
 
+  /* transpositor: só aparece com as cifras ligadas */
+  .transpose-row{
+    display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;
+    margin:10px auto 4px;padding:10px 14px;max-width:460px;
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+  }
+  .transpose-row .tlabel{font-size:15px;font-weight:600;color:var(--dim)}
+  .transpose-row .tkey{font-size:16px;font-weight:700;color:var(--chord);min-width:3.2em;text-align:center}
+  .transpose-btn{
+    min-width:52px;min-height:48px;padding:0 14px;border-radius:24px;
+    border:1.5px solid var(--border);background:var(--surface-alt);
+    color:var(--chord);font-size:20px;font-weight:700;line-height:1;
+  }
+  .transpose-btn:disabled{opacity:.35;cursor:default}
+  .transpose-reset{
+    min-height:48px;padding:0 14px;border-radius:24px;
+    border:1.5px solid var(--border);background:transparent;
+    color:var(--accent);font-size:14.5px;font-weight:600;
+  }
+  .transpose-reset:disabled{opacity:.35;cursor:default}
+
   .lyrics{padding:18px 2px 8px}
   .stanza{margin:0 0 1.15em}
   .stanza p{
@@ -352,6 +373,14 @@ window.addEventListener("beforeinstallprompt", function(e){
       <button class="switch" id="chord-switch" type="button" role="switch" aria-checked="false" aria-label="Mostrar cifras, só para quem toca"></button>
     </div>
 
+    <div class="transpose-row" id="transpose-row" hidden>
+      <span class="tlabel">Transpor</span>
+      <button class="transpose-btn" id="transpose-down" type="button" aria-label="Baixar meio tom">−</button>
+      <span class="tkey" id="transpose-key" aria-live="polite"></span>
+      <button class="transpose-btn" id="transpose-up" type="button" aria-label="Subir meio tom">+</button>
+      <button class="transpose-reset" id="transpose-reset" type="button">Tom original</button>
+    </div>
+
     <div class="lyrics" id="lyrics"></div>
 
     <nav class="prevnext" aria-label="Cântico anterior e próximo">
@@ -409,6 +438,7 @@ var state = {
   fontSize: 21,          /* px da letra; a lista acompanha proporcionalmente */
   currentId: null,
   showChords: false,     /* sempre desligado ao abrir/trocar de cântico */
+  transpose: 0,          /* meios-tons; volta a 0 ao trocar/desligar */
   listScroll: 0
 };
 var FONT_MIN = 16, FONT_MAX = 34;
@@ -495,7 +525,7 @@ $("search").addEventListener("input", function(){
 $("search-clear").addEventListener("click", clearSearch);
 
 /* ---------- cifras: [G]palavra ou linha de acordes sobre a letra ---------- */
-var CHORD_TOKEN = /^[A-G](?:#|b)?(?:m|maj|min|dim|aug|sus[24]?|add\d+|°|ø)?\d*(?:\([^)]*\))?(?:\/[A-G](?:#|b)?)?$/;
+var CHORD_TOKEN = /^[A-G](?:#|b)?(?:m|maj|min|dim|aug|sus[24]?|add\d+|°|ø)?\d*(?:M|\+)?(?:sus[24]?)?(?:\([^)]*\))?(?:\/(?:[A-G](?:#|b)?|\d+))?$/;
 function isChordLine(line){
   var t = line.trim(); if (!t) return false;
   var chords = 0, tokens = t.split(/\s+/);
@@ -521,6 +551,39 @@ function inlineToPair(line){
   }
   lyric += line.slice(last);
   return { chord: chordChars.join("").replace(/\s+$/,""), lyric: lyric };
+}
+/* ---------- transpositor de cifras ----------
+   Muda a nota fundamental e o baixo (depois da barra), preservando
+   todo o sufixo: 9, m7, 7M, 4, (b9), °, 5+ etc. Barra seguida de
+   número (A7/4) não é baixo e fica como está. */
+var NOTE_NAMES = ["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
+var NOTE_BASE = {C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+function transposeNote(note, shift){
+  var m = /^([A-G])(#|b)?$/.exec(note);
+  if (!m || !shift) return note;
+  var v = NOTE_BASE[m[1]] + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0);
+  v = ((v + shift) % 12 + 12) % 12;
+  return NOTE_NAMES[v];
+}
+function transposeChord(chord, shift){
+  if (!shift) return chord;
+  return chord
+    .replace(/^([A-G](?:#|b)?)/, function(n){ return transposeNote(n, shift); })
+    .replace(/\/([A-G](?:#|b)?)$/, function(_, n){ return "/" + transposeNote(n, shift); });
+}
+function transposeCifra(cifra, shift){
+  if (!shift) return cifra;
+  return String(cifra||"").replace(/\[([^\]]+)\]/g, function(whole, inner){
+    var t = inner.trim();
+    return CHORD_TOKEN.test(t) ? "[" + transposeChord(t, shift) + "]" : whole;
+  });
+}
+function transposeKey(tom, shift){
+  if (!tom || !shift) return tom;
+  /* "Em" -> raiz + m; "E/F" (modulação) -> transpõe os dois lados */
+  return String(tom).replace(/(^|\/)([A-G](?:#|b)?)/g, function(_, pre, n){
+    return pre + transposeNote(n, shift);
+  });
 }
 function parseCifra(cifra){
   var stanzas = [], current = [];
@@ -601,11 +664,20 @@ function renderSong(){
   $("song-name").textContent = s.titulo;
   var meta = [];
   if (s.artista) meta.push(esc(s.artista));
-  if (s.tom) meta.push('Tom <span class="tom">'+esc(s.tom)+'</span>');
+  var tomAtual = state.showChords ? transposeKey(s.tom, state.transpose) : s.tom;
+  if (s.tom) meta.push('Tom <span class="tom">'+esc(tomAtual)+'</span>');
   $("song-meta").innerHTML = meta.join(" &nbsp;·&nbsp; ");
   $("chord-switch").setAttribute("aria-checked", state.showChords ? "true" : "false");
+  var trow = $("transpose-row");
+  trow.hidden = !(state.showChords && s.cifra);
+  if (!trow.hidden){
+    $("transpose-key").textContent = s.tom ? "Tom " + tomAtual : (state.transpose > 0 ? "+" : "") + state.transpose;
+    $("transpose-down").disabled = state.transpose <= -11;
+    $("transpose-up").disabled = state.transpose >= 11;
+    $("transpose-reset").disabled = state.transpose === 0;
+  }
   if (state.showChords && s.cifra){
-    var c = chordHTML(s.cifra);
+    var c = chordHTML(transposeCifra(s.cifra, state.transpose));
     chordLongest = c.longest;
     $("lyrics").innerHTML = c.html;
     fitChords();
@@ -624,13 +696,14 @@ function openSong(id){
   if ($("view-song").hidden) state.listScroll = window.scrollY;
   state.currentId = id;
   state.showChords = false;   /* cifras sempre desligadas ao abrir/trocar */
+  state.transpose = 0;        /* tom original ao abrir/trocar */
   $("view-list").hidden = true;
   $("view-song").hidden = false;
   renderSong();
   window.scrollTo(0,0);
 }
 $("back-btn").addEventListener("click", function(){
-  state.currentId = null; state.showChords = false;
+  state.currentId = null; state.showChords = false; state.transpose = 0;
   $("view-song").hidden = true;
   $("view-list").hidden = false;
   document.title = "Livro de Cânticos - Células PIB em Morada Nova";
@@ -638,6 +711,19 @@ $("back-btn").addEventListener("click", function(){
 });
 $("chord-switch").addEventListener("click", function(){
   state.showChords = !state.showChords;
+  if (!state.showChords) state.transpose = 0;  /* desligar volta ao tom original */
+  renderSong();
+});
+$("transpose-down").addEventListener("click", function(){
+  state.transpose = Math.max(-11, state.transpose - 1);
+  renderSong();
+});
+$("transpose-up").addEventListener("click", function(){
+  state.transpose = Math.min(11, state.transpose + 1);
+  renderSong();
+});
+$("transpose-reset").addEventListener("click", function(){
+  state.transpose = 0;
   renderSong();
 });
 $("prev-btn").addEventListener("click", function(){
