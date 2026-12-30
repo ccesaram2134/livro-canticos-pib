@@ -59,7 +59,8 @@ window.addEventListener("beforeinstallprompt", function(e){
     padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
   }
   button,input{font:inherit;color:inherit}
-  button{cursor:pointer}
+  button{cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  .fontctl,.transpose-row{-webkit-user-select:none;user-select:none}
   .wrap{max-width:760px;margin:0 auto;padding:0 16px 40px}
 
   /* ---------- cabeçalho ---------- */
@@ -284,7 +285,7 @@ window.addEventListener("beforeinstallprompt", function(e){
     font-family:var(--sans);font-size:13px;font-weight:700;letter-spacing:.1em;
     text-transform:uppercase;color:var(--gold);margin:0 0 .4em;
   }
-  .chordview{font-family:var(--mono);line-height:1.5}
+  .chordview{font-family:var(--mono);line-height:1.5;overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch;padding-bottom:6px}
   .chordview .stanza{margin-bottom:1.3em}
   .chordview .pair{white-space:pre}
   .chordview .chords{color:var(--chord);font-weight:700;white-space:pre}
@@ -571,12 +572,36 @@ function transposeChord(chord, shift){
     .replace(/^([A-G](?:#|b)?)/, function(n){ return transposeNote(n, shift); })
     .replace(/\/([A-G](?:#|b)?)$/, function(_, n){ return "/" + transposeNote(n, shift); });
 }
+function transposeChordLine(line, shift){
+  /* Linha de acordes espaçados sobre a letra (formato antigo de
+     algumas músicas): transpõe cada acorde mantendo a coluna em
+     que ele estava, para continuar sobre a mesma palavra. Se o
+     acorde novo for mais comprido e encostar no seguinte, o
+     seguinte anda só o necessário para não grudar. */
+  var out = "", re = /\S+/g, m;
+  while ((m = re.exec(line)) !== null){
+    var token = m[0];
+    var novo = CHORD_TOKEN.test(token) ? transposeChord(token, shift) : token;
+    var col = m.index;
+    if (out.length > col) col = out.length + 1;
+    while (out.length < col) out += " ";
+    out += novo;
+  }
+  return out;
+}
 function transposeCifra(cifra, shift){
   if (!shift) return cifra;
-  return String(cifra||"").replace(/\[([^\]]+)\]/g, function(whole, inner){
-    var t = inner.trim();
-    return CHORD_TOKEN.test(t) ? "[" + transposeChord(t, shift) + "]" : whole;
-  });
+  return String(cifra||"").split("\n").map(function(line){
+    if (/\[[^\]]+\]/.test(line)){
+      return line.replace(/\[([^\]]+)\]/g, function(whole, inner){
+        var t = inner.trim();
+        return CHORD_TOKEN.test(t) ? "[" + transposeChord(t, shift) + "]" : whole;
+      });
+    }
+    /* Sem colchetes: só mexe se a linha inteira for de acordes;
+       linha de letra nunca é alterada. */
+    return isChordLine(line) ? transposeChordLine(line, shift) : line;
+  }).join("\n");
 }
 function transposeKey(tom, shift){
   if (!tom || !shift) return tom;
@@ -631,13 +656,24 @@ function chordHTML(cifra){
   return { html: html, longest: longest };
 }
 var chordLongest = 1;
+var FONT_DEFAULT = 21;
 function fitChords(){
   var el = $("chordview"); if (!el) return;
-  var base = Math.max(13, Math.round(state.fontSize * 0.88));
   var avail = el.clientWidth || 320;
   /* largura de um caractere monoespaçado ≈ 0,602 × tamanho da fonte */
   var fit = Math.floor(avail / (chordLongest * 0.602));
-  el.style.fontSize = Math.max(9, Math.min(base, fit)) + "px";
+  /* No tamanho padrão da letra, a cifra cabe inteira na largura da
+     tela (como antes). O A−/A+ escala a cifra na mesma proporção
+     da letra a partir desse tamanho: aumentar passa a aumentar a
+     cifra de verdade (a linha rola para o lado se não couber, sem
+     quebrar o alinhamento) e diminuir diminui. Antes o teto era
+     sempre o "fit", então o A+ não mudava nada na cifra. */
+  var baseDefault = Math.max(13, Math.round(FONT_DEFAULT * 0.88));
+  var atDefault = Math.min(baseDefault, fit);
+  var size = Math.round(atDefault * state.fontSize / FONT_DEFAULT);
+  /* faixa segura: nunca gigante a ponto de travar o aparelho */
+  size = Math.max(7, Math.min(32, size));
+  el.style.fontSize = size + "px";
 }
 window.addEventListener("resize", function(){ if (state.showChords) fitChords(); });
 

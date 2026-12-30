@@ -2,8 +2,8 @@
    Cache-first para funcionar offline após a primeira abertura e
    habilitar a instalação (atalho) no Android/Chrome.
    Ao publicar uma versão nova do livro, incremente CACHE abaixo
-   (ex.: canticos-pib-v5) para os aparelhos pegarem a atualização. */
-var CACHE = "canticos-pib-v5";
+   (ex.: canticos-pib-v6) para os aparelhos pegarem a atualização. */
+var CACHE = "canticos-pib-v6";
 var ASSETS = [
   "./",
   "./index.html",
